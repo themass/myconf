@@ -94,15 +94,14 @@ DNS 在 DNSOwl（`ns1/2/3.dnsowl.com`）。
 
 - JobCome（agent）、New API、companion agent，web 根在 `/home/web/webroot/{job-come,new-api,companion-agent,testserverV,wordpress}`
 
-### 新机 — 104.219.211.217（SSH **17874**，2026-11-26 登记）
+### 新机 — 104.219.211.217（SSH **18425**，2026-11-28 复核）
 
-- 裸金属 Supermicro X9SCL/X9SCM（BIOS 2.2, 2015），Intel Xeon E3-1230 v2（Ivy Bridge 4c/8t），15.6 GiB RAM，962 GiB LVM ext4，Ubuntu 24.04.5 / 6.8 内核，无 IPv6。ISP Dignitas / AS54600（Raksmart 系），机房 Seattle。
-- **sshd 只监听 17874**（`Port 17874`、`PermitRootLogin yes`）；22/80/443 无监听。fleet 清单写 `104.219.211.217:17874:app`。
-- 已装：apt 全量升级（无 pending、无需重启）、python3-venv/pip、node 22（NodeSource）、ffmpeg 6.1、expect、gcc、cpuid。`/root/work/myconf` 在 testpython，仓库自带 `.env`（只含 FLEET_ 项，密钥登录，无密码）。
-- 网络调优（2026-11-26，走仓库现成模块 `vpn.sh system net && system bbr`）：BBR + fq（`/etc/modules-load.d/99-bbr.conf` 保证开机加载 tcp_bbr；实测新连接走 bbr，改参数前已建立的连接仍是 cubic，属正常）；`eth1` 根 qdisc 已 `tc qdisc replace` 成 fq（新连接开机后也会按 `default_qdisc=fq` 自动是 fq）；缓冲/队列/somaxconn 按 `conf/system/99-vpn-tuning.conf`；`ip_forward=1`；文件句柄 limits 已装。本机另有 `/etc/sysctl.d/99-box-extra.conf`（`tcp_fastopen=5` 服务端 TFO、`tcp_mtu_probing=1`，针对跨境高 RTT；这台专用，不在通用模板里）。e1000e 网卡单队列中断（MSI-X 只有 rx-0/tx-0），驱动限制，无 IRQ 调优空间；LRO 硬件不支持（fixed）。
-- **AES-NI 关不掉也开不回来**：CPUID leaf1 ECX=0x7dbae3ff（bit25=0，且 FMA bit28=0、RDRAND 在）；直接执行 `AESENC` 触发 #UD —— 不是掩码，这颗 CPU 的 AES 单元就是没有（E3-1230 v2 按 Intel ARK 应有 AES-NI，怀疑是 ES/QS 样本或厂商机版）。裸金属无 hypervisor，microcode 0x21 已最新（SRBDS "No microcode"），BIOS 没有可开项。软件加密实测：AES-256-GCM ≈361 MB/s，ChaCha20-Poly1305 ≈1.05 GB/s —— VPN/反代 TLS 一律优先 ChaCha20 套件。
-- 定位：候选的 companion agent / LiveKit 应用机（150 只剩 355M 可用内存、26.7% iowait）。尚未迁移；迁移要办：47.82.163.162 的 Postgres 白名单加这个 IP、LiveKit 两跳 relay（7881/3478 UDP、`/rtc/` 重写）、file/book/game/livekit.sspacee.com 的 DNS 与 certbot。见"应用服务"节。
-- 网络评价（见 2026-11-26 分析）：不是 CN2/精品网；北京 ICMP min-RTT 186.6ms/抖动 35.8（150 是 236.5/95.0），1 Gbps 口，互联带宽实测 900 Mbit 级。
+- 现在的机器：Intel Xeon E3-1230 **v6** @3.5GHz，8 线程，15 GiB RAM，LVM `ubuntu-vg/ubuntu-lv` 892 GiB（`/` 用 6.8G），Ubuntu 24.04.1 / 6.8.0-151 内核，无 IPv6，主机名 `S202611264543`（像是 2026-11-26 重新开通的实例）。**AES-NI 在**（`/proc/cpuinfo` 有 `aes`），所以旧记录里"优先 ChaCha20"的结论对这台不再适用。
+- **sshd 只监听 18425**（`Port 18425`，22/17874 无监听），root 密钥登录可用。fleet 清单已改成 `104.219.211.217:18425:app`。
+- 2026-11-26 那台的一切都不在了：`/root/work/myconf` 不存在、没有 node/npm、`/etc/security/limits.d` 空、`99-bbr.conf` 与 `99-box-extra.conf` 没有、`ip_forward=0`、`tcp_fastopen=1`、eth0 根 qdisc 是 `mq`+pfifo_fast。只有 `/etc/sysctl.d/99-sysctl.conf` 里的 `bbr`/`fq` 还在生效（新连接已是 bbr/fq，但 `tc qdisc replace` 那步没做）。多队列网卡，IRQ 情况与旧机不同。
+- 旧记录（2026-11-26，已过期，留作对照）：Supermicro X9SCL/X9SCM、E3-1230 **v2** 4c/8t、962 GiB、Ubuntu 24.04.5、SSH 17874；那台 CPU 没有 AES 单元（CPUID leaf1 ECX=0x7dbae3ff bit25=0，执行 AESENC 触发 #UD；实测 AES-256-GCM ≈361 MB/s、ChaCha20-Poly1305 ≈1.05 GB/s），当时做过 apt 全量升级、node 22、ffmpeg 6.1、BBR+fq、TFO/MTU probing。**这些都不适用于当前机器**，如再遇到那台硬件要重新判断。
+- 部署：`bash shell/app-deploy.sh all --target 104.219.211.217 --port 18425`（见 `docs/deploy-plan-104219211217.md`）。切流仍未做，DNS 未改，旧机 64.32.22.150 / 83 继续运行。切流前还要办：47.82.163.162 的 Postgres 白名单加这个 IP、LiveKit 媒体端口（7881/3478 UDP）可达性验收、file/book/game/livekit.sspacee.com 的 DNS 与 certbot。
+- 网络评价（见 2026-11-26 分析，针对该 IP，机器换了但仍适用）：不是 CN2/精品网；北京 ICMP min-RTT 186.6ms/抖动 35.8（150 是 236.5/95.0），1 Gbps 口，互联带宽实测 900 Mbit 级。
 
 ## 已知问题
 

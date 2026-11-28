@@ -52,6 +52,7 @@ Usage: bash shell/app-deploy.sh <action> [--target <IPv4>] [--port <SSH-port>]
   bootstrap  Install runtimes and create the web directory layout
   code       Clone repos and build app code (after bootstrap and config sync)
   configs    Copy private config and persistent non-log data from the old host
+  certs      Copy the api.* cert bundles from the 83 host (83 is the only renewer)
   static     Copy static site data from the 83 host (no logs)
   services   Install app-specific nginx config and systemd units, then start
   ai         Install Hermes + AionUi and GitHub daily job (after code)
@@ -202,6 +203,47 @@ app_sync_static() {
         "tar -xzf /tmp/app-migrate-static.tgz -C / && chown -R web:web /home/web/webroot/files /home/web/webroot/plane-duel && rm -f /tmp/app-migrate-static.tgz"
     rm -rf "$tmp"
     echo 'Static assets copied; logs were excluded.'
+}
+
+# api.* 两个入口的证书只在 83 上签发（单一续期者，见 conf/nginx/app-83/README.md）。
+# 新机不自己签，只消费 83 现成的 bundle：api.ok124find.top 属 api.ok123find.top 那组
+# （SAN 四个名字），api.sspacee.com 是 83 在 2026-11-27 单独签的一组。
+app_sync_certs() {
+    local tmp src dst mode base remote_tmp
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/appcert.XXXXXX")"
+    chmod 700 "$tmp"
+    trap 'rm -rf "$tmp"' EXIT
+    local -a rows=(
+        $'/etc/letsencrypt/live/api.ok123find.top/fullchain.pem\t/etc/letsencrypt/live/api.ok123find.top/fullchain.pem\t644'
+        $'/etc/letsencrypt/live/api.ok123find.top/privkey.pem\t/etc/letsencrypt/live/api.ok123find.top/privkey.pem\t600'
+        $'/etc/letsencrypt/live/api.ok123find.top/chain.pem\t/etc/letsencrypt/live/api.ok123find.top/chain.pem\t644'
+        $'/etc/letsencrypt/live/api.ok123find.top/cert.pem\t/etc/letsencrypt/live/api.ok123find.top/cert.pem\t644'
+        $'/etc/letsencrypt/live/api.sspacee.com/fullchain.pem\t/etc/letsencrypt/live/api.sspacee.com/fullchain.pem\t644'
+        $'/etc/letsencrypt/live/api.sspacee.com/privkey.pem\t/etc/letsencrypt/live/api.sspacee.com/privkey.pem\t600'
+        $'/etc/letsencrypt/live/api.sspacee.com/chain.pem\t/etc/letsencrypt/live/api.sspacee.com/chain.pem\t644'
+        $'/etc/letsencrypt/live/api.sspacee.com/cert.pem\t/etc/letsencrypt/live/api.sspacee.com/cert.pem\t644'
+    )
+    for row in "${rows[@]}"; do
+        IFS=$'\t' read -r src dst mode <<<"$row"
+        base="${src##*/}"
+        remote_tmp="/tmp/appcert-${RANDOM}-${base}"
+        app_retry fleet_get "$STATIC_HOST" "$STATIC_PORT" "$src" "${tmp}/${RANDOM}-${base}" \
+            || die "读取证书失败: ${src}（83 上还没有这一组？）"
+        local_path="$(find "$tmp" -maxdepth 1 -type f -name "*-${base}" -print -quit)"
+        [ -n "$local_path" ] || die "临时证书文件丢失: $base"
+        fleet_put "$NEW_HOST" "$NEW_PORT" "$local_path" "$remote_tmp" \
+            || app_retry fleet_put "$NEW_HOST" "$NEW_PORT" "$local_path" "$remote_tmp" \
+            || die "传送证书失败: $base"
+        app_retry fleet_ssh "$NEW_HOST" "$NEW_PORT" "install -D -o root -g root -m '$mode' '$remote_tmp' '$dst' && rm -f '$remote_tmp'" \
+            || die "安装证书失败: $dst"
+        rm -f "$local_path"
+        printf '证书已部署: %s\n' "$dst"
+    done
+    # 证书内容不打印，只报有效期，便于确认拷的是哪一期。
+    fleet_ssh "$NEW_HOST" "$NEW_PORT" \
+        "for g in api.ok123find.top api.sspacee.com; do printf '%s ' \"\$g\"; openssl x509 -in /etc/letsencrypt/live/\$g/fullchain.pem -noout -enddate; done"
+    trap - EXIT
+    rm -rf "$tmp"
 }
 
 # The following actions run only on the new host. The local dispatcher sends this
@@ -381,15 +423,11 @@ http {
   include /usr/local/openresty/nginx/conf/server/*.conf;
 }
 NGINX
-    cat >"$conf/server/app.conf" <<'NGINX'
-upstream jc_web { server 127.0.0.1:3001; keepalive 32; }
-upstream jc_api { server 127.0.0.1:8000; keepalive 16; }
-upstream vvv_link { server 127.0.0.1:8888; keepalive 32; }
-upstream companion_api { server 127.0.0.1:8081; keepalive 16; }
-upstream book_backend { server 104.160.191.19:8181; keepalive 16; }
-server {
-  listen 80; server_name api.sspacee.com api.ok124find.top;
-  location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    # api 入口的路由细则单独放 api-routes.inc（不匹配 server/*.conf 通配，不会被自动加载），
+    # 由 80 与两个 443 vhost 共用一份 —— 与 83 的 conf/api-routes.inc 同一思路，
+    # 避免两处路由各自漂移。两个 443 分开是因为证书分两组：api.ok124find.top 属
+    # 83 的 api.ok123find.top 组（SAN 四个名字），api.sspacee.com 是 83 单独签的一组。
+    cat >"$conf/api-routes.inc" <<'NGINX'
   location ^~ /v1/ { proxy_pass http://companion_api; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_buffering off; proxy_cache off; proxy_read_timeout 3600s; client_max_body_size 32m; }
   location = /companion-health { proxy_pass http://companion_api/health; }
   location ^~ /metrics { allow 127.0.0.1; allow 10.0.0.0/8; allow 172.16.0.0/12; allow 192.168.0.0/16; deny all; proxy_pass http://companion_api/metrics; access_log off; }
@@ -408,6 +446,33 @@ server {
   location ^~ /soft { alias /home/file/soft; }
   location = /favicon.ico { return 404; }
   location / { root /home/file/html; try_files $uri $uri/ =404; }
+NGINX
+    cat >"$conf/server/app.conf" <<'NGINX'
+upstream jc_web { server 127.0.0.1:3001; keepalive 32; }
+upstream jc_api { server 127.0.0.1:8000; keepalive 16; }
+upstream vvv_link { server 127.0.0.1:8888; keepalive 32; }
+upstream companion_api { server 127.0.0.1:8081; keepalive 16; }
+upstream book_backend { server 104.160.191.19:8181; keepalive 16; }
+server {
+  listen 80; server_name api.sspacee.com api.ok124find.top;
+  location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+  include /usr/local/openresty/nginx/conf/api-routes.inc;
+}
+# 证书只在 83 上续（单一续期者）；本机用 app-deploy.sh certs 取 bundle。
+# 缺文件时 openresty -t 会直接失败，不会静默给出错误默认证书。
+server {
+  listen 443 ssl; server_name api.ok124find.top;
+  ssl_certificate /etc/letsencrypt/live/api.ok123find.top/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/api.ok123find.top/privkey.pem;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  include /usr/local/openresty/nginx/conf/api-routes.inc;
+}
+server {
+  listen 443 ssl; server_name api.sspacee.com;
+  ssl_certificate /etc/letsencrypt/live/api.sspacee.com/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/api.sspacee.com/privkey.pem;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  include /usr/local/openresty/nginx/conf/api-routes.inc;
 }
 server {
   listen 80; server_name game.sspacee.com;
@@ -811,6 +876,7 @@ case "$action" in
     bootstrap) app_remote bootstrap ;;
     code) app_remote code ;;
     configs) app_sync_configs ;;
+    certs) app_sync_certs ;;
     static) app_sync_static ;;
     services) app_remote services ;;
     ai) app_remote ai ;;
@@ -819,6 +885,7 @@ case "$action" in
         app_preflight
         app_remote bootstrap
         app_sync_configs
+        app_sync_certs
         app_remote code
         app_sync_static
         app_remote services

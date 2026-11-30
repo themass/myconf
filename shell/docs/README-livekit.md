@@ -28,8 +28,8 @@ cd /home/web/work/myconf && git pull
 bash shell/livekit.sh install
 ```
 
-- 二进制：上游 release `v1.13.11`（amd64），装 `/home/web/opt/livekit/<ver>/`，`current` 软链可回滚。
-- 配置：`/home/web/etc/livekit/config.yaml`（600，含 API 键对；重装沿用已有键，不重签）。
+- 二进制：上游 release `v1.13.11`（amd64），装 `/home/web/webroot/livekit/<ver>/`，`current` 软链可回滚。
+- 配置：`/home/web/etc/livekit/config.yaml`（600，含 API 键对；重装沿用已有键，不重签；密钥与运行二进制分开放置）。
 - 服务：systemd unit `livekit.service`，web 用户，`--bind 127.0.0.1` 只绑信令回环。
 - 首次装生成的 `LIVEKIT_API_KEY/SECRET` 会打印 key（secret 只在 config.yaml）。
 

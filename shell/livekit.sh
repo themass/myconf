@@ -7,7 +7,7 @@
 #   bash livekit.sh help
 #
 # 设计约束（2026-11-23 方案 B 拍板）：
-#   * 不用 docker（104 没装），直接用上游 release 二进制，装在 /home/web/opt/livekit，
+#   * 不用 docker（104 没装），直接用上游 release 二进制，装在 /home/web/webroot/livekit，
 #     配置 /home/web/etc/livekit/config.yaml（600），以 web 用户跑 systemd unit。
 #   * 信令绑 127.0.0.1:7880，外部流量走 https://livekit.ok123find.top（nginx 在 8.217.122.83 终结 TLS 后跨机转发）。
 #   * 媒体 UDP 直接对外：node_ip 钉死本机公网 IP（见 LIVEKIT_NODE_IP）。
@@ -35,7 +35,7 @@ LIVEKIT_VERSION="${LIVEKIT_VERSION:-v1.13.11}"
 LIVEKIT_NODE_IP="${LIVEKIT_NODE_IP:-104.160.191.87}"
 LIVEKIT_PORT_RANGE="${LIVEKIT_PORT_RANGE:-50000-50019}"
 
-LIVEKIT_PREFIX="/home/web/opt/livekit"
+LIVEKIT_PREFIX="/home/web/webroot/livekit"
 LIVEKIT_ETC="/home/web/etc/livekit"
 LIVEKIT_CONF="${LIVEKIT_ETC}/config.yaml"
 LIVEKIT_UNIT="/etc/systemd/system/livekit.service"
@@ -108,7 +108,7 @@ livekit_install() {
     ln -sfn "$dir" "${LIVEKIT_PREFIX}/current" 2>/dev/null || true
     mkdir -p "$LIVEKIT_PREFIX"
     chown -R web:web "$LIVEKIT_PREFIX"
-    # current 软链要在 unit 里可解析；unit 里写死的 /home/web/opt/livekit/livekit-server 用一层脚本兜底。
+    # current 软链要在 unit 里可解析；unit 入口固定在 /home/web/webroot/livekit/livekit-server。
     cat >"${LIVEKIT_PREFIX}/livekit-server" <<EOF
 #!/bin/sh
 exec ${LIVEKIT_PREFIX}/current/livekit-server "\$@"

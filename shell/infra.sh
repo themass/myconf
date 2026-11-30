@@ -721,20 +721,26 @@ infra_php() {
     [ "$(detect_arch)" = "amd64" ] || die "PHP 源这里只验证过 amd64"
     # shellcheck disable=SC1091
     . /etc/os-release
-    [ "${ID:-}" = "ubuntu" ] && [ "${VERSION_CODENAME:-}" = "jammy" ] \
-        || die "PHP 源按 Ubuntu 22.04 (jammy) 验证过，当前: ${ID:-?} ${VERSION_CODENAME:-?}"
-    ensure_cmds gpg:gnupg curl
     local v="$PHP_VERSION" fpm="php${PHP_VERSION}-fpm" key pkgs tmp
-    case "$v" in 8.[0-9] | 8.[0-9][0-9]) ;; *) die "PHP_VERSION 格式不对: ${v}（如 8.4）" ;;
+    case "$v" in 8.[0-9] | 8.[0-9][0-9]) ;; *) die "PHP_VERSION 格式不对: ${v}（如 8.3）" ;;
     esac
-
-    key="$(mktemp "${TMPDIR:-/tmp}/sury-key.XXXXXX")" || die "无法创建临时文件"
-    download "${PHP_REPO}/apt.gpg" "$key" || die "下载 PHP 源签名密钥失败"
-    gpg --batch --yes --dearmor -o /usr/share/keyrings/sury-php.gpg "$key" || die "导入签名密钥失败"
-    rm -f "$key"
-    printf 'deb [signed-by=/usr/share/keyrings/sury-php.gpg] %s jammy main\n' "$PHP_REPO" \
-        >/etc/apt/sources.list.d/sury-php.list
-    apt-get -o DPkg::Lock::Timeout=300 update || die "apt-get update 失败（PHP 源）"
+    case "${ID:-}:${VERSION_CODENAME:-}" in
+        ubuntu:noble)
+            [ "$v" = "8.3" ] || die "Ubuntu 24.04 官方源提供 PHP 8.3；当前 PHP_VERSION=${v}"
+            infra_need_apt
+            ;;
+        ubuntu:jammy)
+            ensure_cmds gpg:gnupg curl
+            key="$(mktemp "${TMPDIR:-/tmp}/sury-key.XXXXXX")" || die "无法创建临时文件"
+            download "${PHP_REPO}/apt.gpg" "$key" || die "下载 PHP 源签名密钥失败"
+            gpg --batch --yes --dearmor -o /usr/share/keyrings/sury-php.gpg "$key" || die "导入签名密钥失败"
+            rm -f "$key"
+            printf 'deb [signed-by=/usr/share/keyrings/sury-php.gpg] %s jammy main\n' "$PHP_REPO" \
+                >/etc/apt/sources.list.d/sury-php.list
+            apt-get -o DPkg::Lock::Timeout=300 update || die "apt-get update 失败（PHP 源）"
+            ;;
+        *) die "PHP 安装仅支持 Ubuntu noble 原生 PHP 8.3 或 jammy Sury 源，当前: ${ID:-?} ${VERSION_CODENAME:-?}" ;;
+    esac
 
     pkgs="php${v}-cli php${v}-fpm php${v}-mysql php${v}-mbstring php${v}-xml php${v}-curl php${v}-gd \
 php${v}-zip php${v}-intl php${v}-bcmath php${v}-opcache unzip"

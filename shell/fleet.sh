@@ -84,7 +84,7 @@ spawn {*}$argv
 expect {
     -re {(?n)^[^\n]*(yes/no|fingerprint)[^\n]*\? *$} { append out $expect_out(buffer); send "yes\r"; exp_continue }
     -re {(?n)^[^\n]*[Pp]assword: *$} { append out $expect_out(buffer); send "$env(F_PW)\r"; exp_continue }
-    timeout { append out $expect_out(buffer); catch {puts -nonewline $out}; puts "\n[fleet] 超时"; exit 124 }
+    timeout { append out $expect_out(buffer); catch {puts -nonewline $out}; puts "\n\[fleet\] 超时"; exit 124 }
     eof { append out $expect_out(buffer) }
 }
 catch {puts -nonewline $out}
@@ -137,6 +137,15 @@ fleet_put() {
     local opts=("${FLEET_SSH_OPTS[@]}")
     [ -z "$(fleet_pw "$ip")" ] && opts+=(-o BatchMode=yes)
     fleet_cmd "$ip" scp -P "$port" "${opts[@]}" "$3" "${FLEET_USER}@${ip}:$4"
+}
+
+# fleet_get <ip> <port> <远程文件> <本地路径>
+# 用于迁移不进仓库的配置和密钥；调用方应使用权限 600 的临时目录并确保清理。
+fleet_get() {
+    local ip="$1" port="$2"
+    local opts=("${FLEET_SSH_OPTS[@]}")
+    [ -z "$(fleet_pw "$ip")" ] && opts+=(-o BatchMode=yes)
+    fleet_cmd "$ip" scp -P "$port" "${opts[@]}" "${FLEET_USER}@${ip}:$3" "$4"
 }
 
 # fleet_each <目标> <函数> [参数...]  对每台机器调用 函数 ip port roles 参数...；某台失败继续，最后汇总。
@@ -405,4 +414,6 @@ fleet_main() {
     esac
 }
 
-fleet_main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    fleet_main "$@"
+fi
